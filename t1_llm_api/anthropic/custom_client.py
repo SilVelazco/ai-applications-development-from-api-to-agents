@@ -19,61 +19,138 @@ class CustomAnthropicAIClient(AIClient):
     def response(self, messages: list[Message], **kwargs) -> Message:
         """
         Get a synchronous response using raw HTTP POST request.
-
-        Args:
-            messages (list[Message]): The conversation history.
-            **kwargs: Additional parameters like max_tokens (default: 1024).
-
-        Returns:
-            Message: The AI's response message.
-
-        Raises:
-            ValueError: If the API response contains no content blocks.
-            Exception: If the HTTP request fails (non-200 status code).
-
-        Note:
-            Requires 'x-api-key' header and 'anthropic-version' header.
-            Claude's API returns content as an array of content blocks.
-            The response is printed to stdout before being returned.
         """
-        #TODO:
-        # https://docs.anthropic.com/en/api/messages-examples
-        # - Prepare headers with api key, anthropic version and content type
-        # - Add System prompt
-        # - Execute post request to AI API (use `requests`)
-        # - Parse response
-        # - Print response to console
-        # - Return ASSISTANT message
-        raise NotImplementedError
+
+        # Prepare headers
+        headers = {
+            "x-api-key": self._api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json"
+        }
+
+        # Prepare messages (exclude SYSTEM messages)
+        anthropic_messages = [
+            message.to_dict()
+            for message in messages
+            if message.role != Role.SYSTEM
+        ]
+
+        # Prepare request body
+        payload = {
+            "model": self._model_name,
+            "max_tokens": kwargs.get("max_tokens", 1024),
+            "system": self._system_prompt,
+            "messages": anthropic_messages
+        }
+
+        # Execute POST request
+        response = requests.post(
+            self._endpoint,
+            headers=headers,
+            json=payload
+        )
+
+        # Check HTTP response
+        response.raise_for_status()
+
+        # Parse response
+        response_data = response.json()
+
+        content_blocks = response_data.get("content", [])
+
+        text = "".join(
+            block["text"]
+            for block in content_blocks
+            if block.get("type") == "text"
+        )
+
+        if not text:
+            raise ValueError("Anthropic API returned no text content.")
+
+        # Print response
+        print(text)
+
+        # Return assistant message
+        return Message(
+            role=Role.ASSISTANT,
+            content=text
+        )
 
     async def stream_response(self, messages: list[Message], **kwargs) -> Message:
         """
         Get a streaming response using raw HTTP with Server-Sent Events (SSE).
-
-        The response is streamed using Anthropic's SSE format, with text deltas
-        printed immediately as they arrive.
-
-        Args:
-            messages (list[Message]): The conversation history.
-            **kwargs: Additional parameters like max_tokens (default: 1024).
-
-        Returns:
-            Message: The complete AI response message after all deltas are received.
-
-        Note:
-            Uses Server-Sent Events (SSE) format where each line starts with "data: ".
-            Listens for 'content_block_delta' events with 'text_delta' type.
-            Stops processing when 'message_stop' event is received.
-            Each delta is printed to stdout as it arrives.
         """
-        #TODO:
-        # https://docs.anthropic.com/en/docs/build-with-claude/streaming
-        # - Prepare headers with api key, anthropic version and content type
-        # - Add System prompt
-        # - Execute post request to AI API (use `aihttp`)
-        # - Handle stream with chunks
-        # - Parse response
-        # - Print chunks to console
-        # - Return ASSISTANT message
-        raise NotImplementedError
+
+        # Prepare headers
+        headers = {
+            "x-api-key": self._api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+            "accept": "text/event-stream"
+        }
+
+        # Prepare messages (exclude SYSTEM messages)
+        anthropic_messages = [
+            message.to_dict()
+            for message in messages
+            if message.role != Role.SYSTEM
+        ]
+
+        # Prepare request body
+        payload = {
+            "model": self._model_name,
+            "max_tokens": kwargs.get("max_tokens", 1024),
+            "system": self._system_prompt,
+            "messages": anthropic_messages,
+            "stream": True
+        }
+
+        text_parts = []
+
+        # Execute asynchronous POST request
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                self._endpoint,
+                headers=headers,
+                json=payload
+            ) as response:
+
+                response.raise_for_status()
+
+                # Handle Server-Sent Events (SSE)
+                async for line in response.content:
+                    line = line.decode("utf-8").strip()
+
+                    if not line.startswith("data:"):
+                        continue
+
+                    data = line[len("data:"):].strip()
+
+                    if not data:
+                        continue
+
+                    event = json.loads(data)
+
+                    # Stop when the message is complete
+                    if event.get("type") == "message_stop":
+                        break
+
+                    # Extract text chunks
+                    if event.get("type") == "content_block_delta":
+                        delta = event.get("delta", {})
+
+                        if delta.get("type") == "text_delta":
+                            text = delta.get("text", "")
+
+                            print(text, end="", flush=True)
+                            text_parts.append(text)
+
+        print()
+
+        # Return complete assistant message
+        return Message(
+            role=Role.ASSISTANT,
+            content="".join(text_parts)
+        )
+
 
