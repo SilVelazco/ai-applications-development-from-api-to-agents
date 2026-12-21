@@ -29,11 +29,31 @@ class OpenAIResponsesClient(BaseOpenAIClient):
             system_prompt (str): The instruction to guide the model's behavior.
             api_key (str): The OpenAI API key for authentication.
         """
-        #TODO:
         # Call to __init__ of super class
-        # Add OpenAI and AsyncOpenAI clients https://github.com/openai/openai-python?tab=readme-ov-file#usage
-        # (In readme you can find samples with both of these clients)
-        raise NotImplementedError
+        super().__init__(
+            endpoint=endpoint,
+            model_name=model_name,
+            system_prompt=system_prompt,
+            api_key=api_key
+        )
+
+        # The SDK expects the raw key (without the 'Bearer ' prefix added by the base class)
+        sdk_api_key = self._api_key.removeprefix("Bearer ").strip()
+
+        # https://github.com/openai/openai-python?tab=readme-ov-file#usage
+        self._client = OpenAI(api_key=sdk_api_key)
+        self._async_client = AsyncOpenAI(api_key=sdk_api_key)
+
+    @staticmethod
+    def _input_messages(messages: list[Message]) -> list[dict]:
+        """
+        Build the 'input' list for the Responses API (system prompt goes in 'instructions').
+        """
+        return [
+            {"role": message.role.value, "content": message.content}
+            for message in messages
+            if message.role != Role.SYSTEM
+        ]
 
     def response(self, messages: list[Message], **kwargs) -> Message:
         """
@@ -50,12 +70,21 @@ class OpenAIResponsesClient(BaseOpenAIClient):
             Uses the Responses API format with 'instructions' and 'input' parameters.
             The response is printed to stdout before being returned.
         """
-        #TODO:
-        # - Prepare input messages
-        # - Call client
-        # - Print response to console
-        # - Return ASSISTANT message
-        raise NotImplementedError
+        # Call client
+        response = self._client.responses.create(
+            model=self._model_name,
+            instructions=self._system_prompt,
+            input=self._input_messages(messages),
+            **kwargs
+        )
+
+        text = response.output_text or ""
+
+        # Print response to console
+        print(text)
+
+        # Return ASSISTANT message
+        return Message(role=Role.ASSISTANT, content=text)
 
     async def stream_response(self, messages: list[Message], **kwargs) -> Message:
         """
@@ -75,10 +104,24 @@ class OpenAIResponsesClient(BaseOpenAIClient):
             Uses the Responses API streaming format with event types.
             Listens for 'response.output_text.delta' events to build the response.
         """
-        #TODO:
-        # - Prepare input messages
-        # - Call client with streaming mode
-        # - Handle stream with events
-        # - Print response to console
-        # - Return ASSISTANT message
-        raise NotImplementedError
+        # Call client with streaming mode
+        stream = await self._async_client.responses.create(
+            model=self._model_name,
+            instructions=self._system_prompt,
+            input=self._input_messages(messages),
+            stream=True,
+            **kwargs
+        )
+
+        text_parts: list[str] = []
+
+        # Handle stream with events
+        async for event in stream:
+            if event.type == "response.output_text.delta":
+                print(event.delta, end="", flush=True)
+                text_parts.append(event.delta)
+
+        print()
+
+        # Return ASSISTANT message
+        return Message(role=Role.ASSISTANT, content="".join(text_parts))

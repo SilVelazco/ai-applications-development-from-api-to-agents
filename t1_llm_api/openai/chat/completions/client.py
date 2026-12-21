@@ -1,3 +1,4 @@
+
 from openai import OpenAI, AsyncOpenAI
 
 from commons.models.message import Message
@@ -6,80 +7,69 @@ from t1_llm_api.openai.base import BaseOpenAIClient
 
 
 class OpenAIClient(BaseOpenAIClient):
-    """
-    Client for OpenAI Chat Completions API using the official SDK.
-
-    This implementation uses the official OpenAI Python library to interact
-    with the Chat Completions API, providing both synchronous and streaming
-    response capabilities.
-
-    Attributes:
-        _client (OpenAI): Synchronous OpenAI client instance.
-        _async_client (AsyncOpenAI): Asynchronous OpenAI client instance.
-        Inherits all other attributes from BaseOpenAIClient.
-    """
 
     def __init__(self, endpoint: str, model_name: str, system_prompt: str, api_key: str):
-        """
-        Initialize the OpenAI Chat Completions client with SDK.
+        super().__init__(
+            endpoint=endpoint,
+            model_name=model_name,
+            system_prompt=system_prompt,
+            api_key=api_key
+        )
 
-        Args:
-            endpoint (str): The OpenAI API endpoint (for compatibility, not used by SDK).
-            model_name (str): The OpenAI model to use (e.g., 'gpt-5.6-terra').
-            system_prompt (str): The system message to guide the model's behavior.
-            api_key (str): The OpenAI API key for authentication.
-        """
-        #TODO:
-        # Call to __init__ of super class
-        # Add OpenAI and AsyncOpenAI clients https://github.com/openai/openai-python?tab=readme-ov-file#usage
-        # (In readme you can find samples with both of these clients)
-        # Useful link with request/response samples https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
-        raise NotImplementedError
+        # El SDK espera la clave sin el prefijo Bearer.
+        # El endpoint no se pasa al SDK: ya conoce la ruta /v1/chat/completions.
+        sdk_api_key = self._api_key.removeprefix("Bearer ").strip()
+
+        self._client = OpenAI(api_key=sdk_api_key)
+        self._async_client = AsyncOpenAI(api_key=sdk_api_key)
 
     def response(self, messages: list[Message], **kwargs) -> Message:
-        """
-        Get a synchronous response from OpenAI's Chat Completions API.
+        message_history = [
+            {"role": "system", "content": self._system_prompt}
+        ]
 
-        Args:
-            messages (list[Message]): The conversation history.
-            **kwargs: Additional parameters for the API (currently unused).
+        message_history.extend([
+            {"role": message.role.value, "content": message.content}
+            for message in messages
+        ])
 
-        Returns:
-            Message: The AI's response message.
+        response = self._client.chat.completions.create(
+            model=self._model_name,
+            messages=message_history,
+            **kwargs
+        )
 
-        Note:
-            The system prompt is automatically prepended to the messages.
-            The response is printed to stdout before being returned.
-        """
-        #TODO:
-        # - Prepare message history with System prompt
-        # - Call client
-        # - Print response to console
-        # - Return ASSISTANT message
-        raise NotImplementedError
+        content = response.choices[0].message.content or ""
+        print(content)
+
+        return Message(role=Role.ASSISTANT, content=content)
 
     async def stream_response(self, messages: list[Message], **kwargs) -> Message:
-        """
-        Get a streaming response from OpenAI's Chat Completions API.
+        message_history = [
+            {"role": "system", "content": self._system_prompt}
+        ]
 
-        The response is streamed token-by-token, with each chunk printed
-        immediately as it arrives.
+        message_history.extend([
+            {"role": message.role.value, "content": message.content}
+            for message in messages
+        ])
 
-        Args:
-            messages (list[Message]): The conversation history.
-            **kwargs: Additional parameters for the API (currently unused).
+        stream = await self._async_client.chat.completions.create(
+            model=self._model_name,
+            messages=message_history,
+            stream=True,
+            **kwargs
+        )
 
-        Returns:
-            Message: The complete AI response message after all chunks are received.
+        full_response = ""
 
-        Note:
-            The system prompt is automatically prepended to the messages.
-            Each token is printed to stdout as it arrives for real-time display.
-        """
-        #TODO:
-        # - Prepare message history with System prompt
-        # - Call client with streaming mode
-        # - Handle stream with chunks
-        # - Print response to console
-        # - Return ASSISTANT message
-        raise NotImplementedError
+        async for chunk in stream:
+            content = chunk.choices[0].delta.content
+
+            if content:
+                print(content, end="", flush=True)
+                full_response += content
+
+        print()
+
+        return Message(role=Role.ASSISTANT, content=full_response)

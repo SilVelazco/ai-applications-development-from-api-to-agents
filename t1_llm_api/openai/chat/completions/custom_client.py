@@ -16,6 +16,26 @@ class CustomOpenAIClient(BaseOpenAIClient):
     how to interact with the API directly.
     """
 
+    def _headers(self) -> dict[str, str]:
+        """
+        Build the HTTP headers. `_api_key` already contains the 'Bearer ' prefix
+        (added by BaseOpenAIClient).
+        """
+        return {
+            "Authorization": self._api_key,
+            "Content-Type": "application/json"
+        }
+
+    def _message_history(self, messages: list[Message]) -> list[dict]:
+        """
+        Build the message history with the system prompt prepended.
+        """
+        message_history = [
+            {"role": Role.SYSTEM.value, "content": self._system_prompt}
+        ]
+        message_history.extend(message.to_dict() for message in messages)
+        return message_history
+
     def response(self, messages: list[Message], **kwargs) -> Message:
         """
         Get a synchronous response using raw HTTP POST request.
@@ -35,15 +55,38 @@ class CustomOpenAIClient(BaseOpenAIClient):
             The system prompt is automatically prepended to the messages.
             The response is printed to stdout before being returned.
         """
-        #TODO:
         # https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create
-        # - Prepare headers with authorization and content type
-        # - Prepare message history with System prompt
-        # - Execute post request to AI API (use `requests`)
-        # - Parse response
-        # - Print response to console
-        # - Return ASSISTANT message
-        raise NotImplementedError
+        payload = {
+            "model": self._model_name,
+            "messages": self._message_history(messages),
+            **kwargs
+        }
+
+        # Execute POST request
+        response = requests.post(
+            self._endpoint,
+            headers=self._headers(),
+            json=payload
+        )
+        response.raise_for_status()
+
+        # Parse response
+        data = response.json()
+
+        choices = data.get("choices", [])
+        if not choices:
+            raise ValueError("OpenAI API returned no choices.")
+
+        content = choices[0].get("message", {}).get("content") or ""
+
+        # Print response
+        print(content)
+
+        # Return assistant message
+        return Message(
+            role=Role.ASSISTANT,
+            content=content
+        )
 
     async def stream_response(self, messages: list[Message], **kwargs) -> Message:
         """
@@ -64,13 +107,58 @@ class CustomOpenAIClient(BaseOpenAIClient):
             Each token is printed to stdout as it arrives.
             Uses Server-Sent Events (SSE) format where each line starts with "data: ".
         """
-        #TODO:
         # https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create (Streaming tab)
-        # - Prepare headers with authorization and content type
-        # - Prepare message history with System prompt
-        # - Execute post request to AI API (use `aihttp`)
-        # - Handle stream with chunks
-        # - Parse response
-        # - Print chunks to console
-        # - Return ASSISTANT message
-        raise NotImplementedError
+        payload = {
+            "model": self._model_name,
+            "messages": self._message_history(messages),
+            "stream": True,
+            **kwargs
+        }
+
+        text_parts: list[str] = []
+
+        # Execute asynchronous POST request
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                self._endpoint,
+                headers=self._headers(),
+                json=payload
+            ) as response:
+
+                response.raise_for_status()
+
+                # Handle Server-Sent Events (SSE)
+                async for line in response.content:
+                    line = line.decode("utf-8").strip()
+
+                    if not line.startswith("data:"):
+                        continue
+
+                    data = line[len("data:"):].strip()
+
+                    if not data:
+                        continue
+
+                    # Stream ends with "data: [DONE]"
+                    if data == "[DONE]":
+                        break
+
+                    chunk = json.loads(data)
+
+                    choices = chunk.get("choices", [])
+                    if not choices:
+                        continue
+
+                    content = choices[0].get("delta", {}).get("content")
+
+                    if content:
+                        print(content, end="", flush=True)
+                        text_parts.append(content)
+
+        print()
+
+        # Return complete assistant message
+        return Message(
+            role=Role.ASSISTANT,
+            content="".join(text_parts)
+        )

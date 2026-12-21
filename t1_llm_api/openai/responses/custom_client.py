@@ -16,6 +16,27 @@ class CustomOpenAIResponsesClient(BaseOpenAIClient):
     and handle its unique event-based streaming format.
     """
 
+    def _headers(self) -> dict[str, str]:
+        """
+        Build the HTTP headers. `_api_key` already contains the 'Bearer ' prefix
+        (added by BaseOpenAIClient).
+        """
+        return {
+            "Authorization": self._api_key,
+            "Content-Type": "application/json"
+        }
+
+    @staticmethod
+    def _input_messages(messages: list[Message]) -> list[dict]:
+        """
+        Build the 'input' list for the Responses API (system prompt goes in 'instructions').
+        """
+        return [
+            {"role": message.role.value, "content": message.content}
+            for message in messages
+            if message.role != Role.SYSTEM
+        ]
+
     def response(self, messages: list[Message], **kwargs) -> Message:
         """
         Get a synchronous response using raw HTTP POST request.
@@ -35,15 +56,44 @@ class CustomOpenAIResponsesClient(BaseOpenAIClient):
             Uses the Responses API format with 'instructions' and 'input' parameters.
             The response is printed to stdout before being returned.
         """
-        #TODO:
         # https://developers.openai.com/api/docs/guides/text?lang=curl
-        # - Prepare headers with authorization and content type
-        # - Prepare input messages
-        # - Execute post request to AI API (use `requests`)
-        # - Parse response
-        # - Print response to console
-        # - Return ASSISTANT message
-        raise NotImplementedError
+        payload = {
+            "model": self._model_name,
+            "instructions": self._system_prompt,
+            "input": self._input_messages(messages),
+            **kwargs
+        }
+
+        # Execute POST request
+        response = requests.post(
+            self._endpoint,
+            headers=self._headers(),
+            json=payload
+        )
+        response.raise_for_status()
+
+        # Parse response: output -> message items -> output_text content parts
+        data = response.json()
+
+        text = "".join(
+            part.get("text", "")
+            for item in data.get("output", [])
+            if item.get("type") == "message"
+            for part in item.get("content", [])
+            if part.get("type") == "output_text"
+        )
+
+        if not text:
+            raise ValueError("OpenAI Responses API returned no output text.")
+
+        # Print response
+        print(text)
+
+        # Return assistant message
+        return Message(
+            role=Role.ASSISTANT,
+            content=text
+        )
 
     async def stream_response(self, messages: list[Message], **kwargs) -> Message:
         """
@@ -64,13 +114,68 @@ class CustomOpenAIResponsesClient(BaseOpenAIClient):
             Listens for 'response.output_text.delta' events to build the response.
             Each line with "event: " specifies the event type, followed by "data: " with the payload.
         """
-        #TODO:
         # https://developers.openai.com/api/docs/guides/text?lang=curl
-        # - Prepare headers with authorization and content type
-        # - Prepare input messages
-        # - Execute post request to AI API (use `aiohttp`)
-        # - Handle stream with events
-        # - Parse response
-        # - Print chunks to console
-        # - Return ASSISTANT message
-        raise NotImplementedError
+        payload = {
+            "model": self._model_name,
+            "instructions": self._system_prompt,
+            "input": self._input_messages(messages),
+            "stream": True,
+            **kwargs
+        }
+
+        text_parts: list[str] = []
+        current_event: str | None = None
+
+        # Execute asynchronous POST request
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                self._endpoint,
+                headers=self._headers(),
+                json=payload
+            ) as response:
+
+                response.raise_for_status()
+
+                # Handle event-based Server-Sent Events (SSE)
+                async for line in response.content:
+                    line = line.decode("utf-8").strip()
+
+                    # Blank line marks the end of an SSE event block
+                    if not line:
+                        current_event = None
+                        continue
+
+                    if line.startswith("event:"):
+                        current_event = line[len("event:"):].strip()
+                        continue
+
+                    if not line.startswith("data:"):
+                        continue
+
+                    data = line[len("data:"):].strip()
+                    if not data or data == "[DONE]":
+                        continue
+
+                    event = json.loads(data)
+                    event_type = current_event or event.get("type")
+
+                    if event_type == "response.output_text.delta":
+                        delta = event.get("delta", "")
+
+                        if delta:
+                            print(delta, end="", flush=True)
+                            text_parts.append(delta)
+
+                    elif event_type == "response.completed":
+                        break
+
+                    elif event_type in ("response.failed", "error"):
+                        raise RuntimeError(f"OpenAI Responses API stream error: {event}")
+
+        print()
+
+        # Return complete assistant message
+        return Message(
+            role=Role.ASSISTANT,
+            content="".join(text_parts)
+        )
