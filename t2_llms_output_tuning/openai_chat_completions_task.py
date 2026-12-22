@@ -58,10 +58,74 @@ from commons.constants import OPENAI_TERRA_MODEL
 #  Query: "How many r's are in the word strawberry?"
 #  Try: reasoning_effort="low" vs reasoning_effort="high"
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Results observed with gpt-5.6-terra (2026-12-22). Uncomment one block at a time and pass it to run(**kwargs).
+#
+# TODO 1  n=3, reasoning_effort="none"            -> 3 choices: "Juniper & Bean", "Juniper & Roast", "Juniper & Brew"
+# TODO 2  temperature=0.0 / 2.0, reasoning_effort="none" -> both coherent, almost the same explanation of "white"
+#         temperature=0.5 WITHOUT reasoning_effort="none" -> HTTP 400 "Only the default (1) value is supported"
+# TODO 3  top_p=0.1 / 0.9, reasoning_effort="none" -> same 5 ideas, slightly different order and wording
+# TODO 4  max_tokens=50                            -> HTTP 400 "Use 'max_completion_tokens' instead"
+#         max_completion_tokens=50 (reasoning on)  -> content "" and finish_reason "length": all 50 tokens spent reasoning
+#         max_completion_tokens=50, reasoning_effort="none" -> text cut mid-sentence
+#         max_completion_tokens=2048               -> full answer
+# TODO 5  stop=["5"]                               -> HTTP 400 "'stop' is not supported with this model"
+# TODO 6  response_format json_schema              -> {"languages":[{"name":"C","year":1972}, ...]} valid JSON
+# TODO 7  frequency_penalty=0.0 / 1.5              -> accepted, paragraph changes very little
+# TODO 8  presence_penalty=1.5                     -> accepted, paragraph changes very little
+# TODO 9  seed=42 twice                            -> identical output "Juniper & Bean" both runs
+# TODO 10 reasoning_effort="low" / "high"          -> both answer 3; low used 0 reasoning tokens, high used 32
+# ---------------------------------------------------------------------------------------------------------------------
+
+LANGUAGES_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "languages": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"name": {"type": "string"}, "year": {"type": "integer"}},
+                "required": ["name", "year"],
+                "additionalProperties": False
+            }
+        }
+    },
+    "required": ["languages"],
+    "additionalProperties": False
+}
+
+# TODO 1
+# kwargs = {"n": 3, "reasoning_effort": "none", "max_completion_tokens": 40}
+# TODO 2
+# kwargs = {"temperature": 0.0, "reasoning_effort": "none", "max_completion_tokens": 120}
+# kwargs = {"temperature": 2.0, "reasoning_effort": "none", "max_completion_tokens": 120}
+# TODO 3
+# kwargs = {"top_p": 0.1, "reasoning_effort": "none", "max_completion_tokens": 150}
+# kwargs = {"top_p": 0.9, "reasoning_effort": "none", "max_completion_tokens": 150}
+# TODO 4
+# kwargs = {"max_completion_tokens": 50, "reasoning_effort": "none"}
+# kwargs = {"max_completion_tokens": 2048, "reasoning_effort": "none"}
+# TODO 5 (fails with HTTP 400 on gpt-5.x)
+# kwargs = {"stop": ["5"], "reasoning_effort": "none", "max_completion_tokens": 100}
+# TODO 6
+kwargs = {
+    "response_format": {"type": "json_schema", "json_schema": {"name": "languages", "strict": True, "schema": LANGUAGES_SCHEMA}},
+    "reasoning_effort": "none",
+    "max_completion_tokens": 200
+}
+# TODO 7
+# kwargs = {"frequency_penalty": 1.5, "reasoning_effort": "none", "max_completion_tokens": 150}
+# TODO 8
+# kwargs = {"presence_penalty": 1.5, "reasoning_effort": "none", "max_completion_tokens": 150}
+# TODO 9
+# kwargs = {"seed": 42, "reasoning_effort": "none", "max_completion_tokens": 40}
+# TODO 10
+# kwargs = {"reasoning_effort": "low", "max_completion_tokens": 2000}
+# kwargs = {"reasoning_effort": "high", "max_completion_tokens": 4000}
+
 run(
     client=OpenAIChatCompletionsClient(model_name=OPENAI_TERRA_MODEL),
     print_request=True, # Switch to False if you do not want to see the request in console
     print_only_content=False, # Switch to True if you want to see only content from response
-
-
+    **kwargs
 )

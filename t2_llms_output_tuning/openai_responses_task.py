@@ -42,9 +42,64 @@ from commons.constants import OPENAI_TERRA_MODEL
 #  Query: "How many r's are in the word strawberry?"
 #  Try: reasoning={"effort": "high"} vs reasoning={"effort": "low"}
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Results observed with gpt-5.6-terra (2026-12-22). Uncomment one block at a time and pass it to run(**kwargs).
+#
+# TODO 1 temperature=0.0 -> "Juniper & Bean"; temperature=2.0 -> "Ember & Oak Coffee" (both need reasoning effort "none")
+# TODO 2 top_p=0.1 / 0.9 -> same first ideas, 0.9 added a new one ("Plant support tie")
+# TODO 3 max_output_tokens=50 -> text cut mid-sentence; 2048 -> full answer
+# TODO 4 text json_schema  -> {"languages":[{"name":"Fortran","year":1957}, ...]} valid JSON
+# TODO 5 truncation="auto" -> accepted, no visible change on a short conversation
+# TODO 6 metadata          -> echoed back in the response under "metadata"
+# extra  instructions + store=False -> "Your name is Silvana." (instructions replaces the system message)
+# TODO 7 reasoning low -> "3" with 0 reasoning tokens; high -> "3" with 39 reasoning tokens
+# ---------------------------------------------------------------------------------------------------------------------
+
+LANGUAGES_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "languages": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"name": {"type": "string"}, "year": {"type": "integer"}},
+                "required": ["name", "year"],
+                "additionalProperties": False
+            }
+        }
+    },
+    "required": ["languages"],
+    "additionalProperties": False
+}
+
+# TODO 1
+# kwargs = {"temperature": 0.0, "reasoning": {"effort": "none"}, "max_output_tokens": 40}
+# kwargs = {"temperature": 2.0, "reasoning": {"effort": "none"}, "max_output_tokens": 40}
+# TODO 2
+# kwargs = {"top_p": 0.1, "reasoning": {"effort": "none"}, "max_output_tokens": 150}
+# kwargs = {"top_p": 0.9, "reasoning": {"effort": "none"}, "max_output_tokens": 150}
+# TODO 3
+# kwargs = {"max_output_tokens": 50, "reasoning": {"effort": "none"}}
+# kwargs = {"max_output_tokens": 2048, "reasoning": {"effort": "none"}}
+# TODO 4
+kwargs = {
+    "text": {"format": {"type": "json_schema", "name": "languages", "strict": True, "schema": LANGUAGES_SCHEMA}},
+    "reasoning": {"effort": "none"},
+    "max_output_tokens": 200
+}
+# TODO 5
+# kwargs = {"truncation": "auto", "reasoning": {"effort": "none"}, "max_output_tokens": 40}
+# TODO 6
+# kwargs = {"metadata": {"project": "demo", "user": "student-1"}, "reasoning": {"effort": "none"}, "max_output_tokens": 40}
+# extra: instructions + store
+# kwargs = {"instructions": "The user's name is Silvana. Answer in one sentence.", "store": False, "reasoning": {"effort": "none"}, "max_output_tokens": 40}
+# TODO 7
+# kwargs = {"reasoning": {"effort": "low"}, "max_output_tokens": 2000}
+# kwargs = {"reasoning": {"effort": "high"}, "max_output_tokens": 4000}
+
 run(
     client=OpenAIResponsesClient(OPENAI_TERRA_MODEL),
     print_request=True, # Switch to False if you do not want to see the request in console
     print_only_content=False, # Switch to True if you want to see only content from response
-
+    **kwargs
 )
